@@ -25,3 +25,9 @@ pytest -q tests/test_core.py
 ```
 
 이 서버의 결과는 진단이나 처방이 아닙니다. 약을 바꾸기 전에 약사나 의사와 상담하세요.
+
+## 데이터 흐름과 외부 전송
+
+- 두 도구 모두 MCP 도구 주석 `readOnlyHint=true`, `openWorldHint=false`, `destructiveHint=false`를 선언합니다.
+- 서버는 컨테이너에 내장된 `data/snapshot.sqlite`만 읽기 전용으로 엽니다. 실행 중 외부 네트워크 호출 코드가 없습니다(`durcheck/`, `server.py`에 HTTP 클라이언트 사용 없음). 외부 API 호출은 스냅샷을 만드는 오프라인 스크립트(`scripts/build_snapshot.py`)에만 있고, 이 스크립트는 이미지에 들어가지 않습니다.
+- 요청 내용(약 이름, 나이)은 저장하거나 기록하지 않습니다.
