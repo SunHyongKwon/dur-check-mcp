@@ -130,6 +130,13 @@ class Snapshot:
                     return False
         return True
 
+    def display_dname(self, d: str, ms: set) -> str:
+        n = self.dname.get(d, "")
+        if n and not n.startswith("D0"):
+            return n
+        real = sorted(self.mname.get(m, m) for m in ms if not m.startswith("@"))
+        return real[0] if real else d
+
     def dcodes(self, mcodes: frozenset) -> list[str]:
         return sorted(d for d, ms in self.dmap.items() if ms & mcodes)
 
@@ -214,7 +221,8 @@ class Snapshot:
             shared = sorted(set(self.dcodes(a.mcodes)) & set(self.dcodes(b.mcodes))) or sorted(
                 {self.mname.get(c, c) for c in a.mcodes & b.mcodes})
             if shared:
-                names_ = [self.dname.get(d, d) for d in shared]
+                names_ = sorted({self.display_dname(d, a.mcodes & self.dmap.get(d, set())) for d in shared})
+                names_ = [n for n in names_ if not any(o != n and n.startswith(o) for o in names_)]
                 findings.append({"type": "같은 성분 중복", "drugs": [a.query, b.query], "ingredients": names_,
                                  "reason": "두 약에 같은 성분이 들어 있어 함께 먹으면 그 성분을 두 번 먹게 됩니다.", "remark": ""})
 
@@ -276,6 +284,8 @@ def age_matches(base: str, age: int) -> bool:
 
 
 def dedupe(findings: list[dict]) -> list[dict]:
+    has_reason = {(f["type"], tuple(sorted(f["drugs"]))) for f in findings if f["reason"]}
+    findings = [f for f in findings if f["reason"] or (f["type"], tuple(sorted(f["drugs"]))) not in has_reason]
     out, seen = [], set()
     for f in findings:
         k = (f["type"], tuple(sorted(f["drugs"])), tuple(sorted(x or "" for x in f["ingredients"])), "" if f.get("info") else f["reason"])
