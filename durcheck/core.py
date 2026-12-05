@@ -152,15 +152,19 @@ class Snapshot:
             for seq, name, _n, _k, eng in hits:
                 ms = self.product_codes(seq, eng)
                 if ms:
-                    groups.setdefault(ms, []).append((name, seq))
+                    gk = frozenset(self.dcodes(ms)) or ms
+                    groups.setdefault(gk, []).append((name, seq, ms))
             if groups:
                 def exact(members):
-                    return any(strip_dose(re.sub(r"\(.*?\)", "", nm))[len(key):].startswith(FORMS) for nm, _ in members)
-                ms, members = sorted(groups.items(), key=lambda g: (not exact(g[1]), -len(g[1]), min(g[1])))[0]
-                name, seq = min(members, key=lambda m: (len(m[0]), m[0]))
+                    return any(strip_dose(re.sub(r"\(.*?\)", "", m[0]))[len(key):].startswith(FORMS) for m in members)
+                _gk, members = sorted(groups.items(), key=lambda g: (not exact(g[1]), -len(g[1]), min(m[:2] for m in g[1])))[0]
+                name, seq, ms = min(members, key=lambda m: (not exact([m]), len(m[0]), m[0], m[1]))
                 note = ""
-                if len(groups) > 1:
-                    note = f"같은 이름으로 성분 구성이 다른 제품이 {len(groups)}종 있어, 가장 많은 구성({len(members)}개 제품)으로 확인했습니다. 실제 약 포장의 제품명을 확인해 주세요."
+                rivals = [g for g, mem in groups.items() if g != _gk and exact(mem)]
+                if len(groups) > 1 and (rivals or not exact(members)):
+                    pool = rivals or [g for g in groups if g != _gk]
+                    others = sorted({m[0] for g in pool for m in groups[g]}, key=lambda x: (len(x), x))[:2]
+                    note = f"같은 이름으로 성분이 다른 제품({', '.join(others)} 등)도 있어 {name} 기준으로 확인했습니다. 다른 제품이면 포장에 적힌 제품명을 그대로 보내 주세요."
                 return Drug(query=q, status="resolved", product=name, item_seq=seq, match="product",
                             ingredients=sorted({self.mname.get(c, c) for c in ms}), mcodes=ms, note=note)
         ing = [c for n, c in self.mnames_norm if len(key) >= 2 and n.startswith(key)] or \
@@ -197,7 +201,8 @@ class Snapshot:
         return [s for _, _, s in sorted(scored)[:n]]
 
     # ---- checks ---------------------------------------------------------
-    def check(self, names: list[str], age: int | None = None, pregnant: bool | None = None) -> dict:
+    def check(self, names: list[str], age: int | None = None, pregnant: bool | None = None,
+              change_question: bool = False) -> dict:
         raw = [n for n in (names or []) if n and n.strip()]
         seen, uniq = set(), []
         for n in raw:
@@ -270,6 +275,7 @@ class Snapshot:
             "truncated": truncated,
             "age": age,
             "pregnant": pregnant,
+            "change_question": bool(change_question),
             "snapshot_date": self.meta.get("snapshot_date"),
             "source": self.meta.get("source"),
         }

@@ -49,3 +49,13 @@ def test_deterministic_report():
 
 def test_report_has_disclaimer():
     assert "약사나 의사와 상담" in render(S.check(["노바스크"]))
+
+
+def test_change_question_line_is_fixed():
+    out = render(S.check(["클래리시드", "콜킨"], change_question=True))
+    assert out.rstrip().endswith("**복용을 바꾸는 판단은 처방한 의사나 약사와 상의하세요.**")
+    assert out.count("| 병용금기 |") == 1
+
+
+def test_dose_variants_do_not_trigger_note():
+    assert S.resolve("조코").note == ""

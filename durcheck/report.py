@@ -10,6 +10,7 @@ PLAIN = {
     "노인주의": "고령자가 먹을 때 부작용이 생기기 쉬워 주의하도록 지정된 성분입니다.",
 }
 SERIOUS = ("병용금기", "같은 성분 중복", "효능군 중복", "임부금기", "특정연령대금기")
+CHANGE_LINE = "복용을 바꾸는 판단은 처방한 의사나 약사와 상의하세요."
 DISCLAIMER = ("이 결과는 식품의약품안전처 DUR(의약품안전사용서비스) 공공데이터를 그대로 대조한 정보입니다. "
               "진단이나 처방이 아닙니다. 약을 끊거나 바꾸지 말고, 이 결과를 들고 약사나 의사와 상담하세요.")
 
@@ -78,6 +79,8 @@ def render(result: dict) -> str:
         out += ["- 한 번에 15개까지만 확인합니다. 나머지는 따로 보내 주세요.", ""]
 
     out += [f"> {DISCLAIMER}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
+    if result.get("change_question"):
+        out += ["", f"**{CHANGE_LINE}**"]
     return "\n".join(out)
 
 
