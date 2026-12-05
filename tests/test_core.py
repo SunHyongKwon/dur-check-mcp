@@ -59,3 +59,35 @@ def test_change_question_line_is_fixed():
 
 def test_dose_variants_do_not_trigger_note():
     assert S.resolve("조코").note == ""
+
+
+def test_ambiguous_short_or_generic_names_are_not_judged():
+    for n in ["파스", "비타민", "감기약"]:
+        assert S.resolve(n).status == "not_found", n
+
+
+def test_typo_within_one_jamo_is_corrected_with_note():
+    d = S.resolve("클라리스로마이신")
+    assert d.status == "resolved" and "알아듣고" in d.note
+    assert ("병용금기", ("클라리스로마이신", "콜킨")) in types(S.check(["클라리스로마이신", "콜킨"]))
+
+
+def test_withdrawn_product_found_with_status_note():
+    d = S.resolve("포시가")
+    assert d.status == "resolved" and "상태입니다" in d.note
+
+
+def test_english_ingredient_name():
+    assert S.resolve("amlodipine").status == "resolved"
+
+
+def test_report_has_scope_questions_and_emergency_line():
+    out = render(S.check(["조코", "스포라녹스"]))
+    assert "식약처 DUR 공공데이터에 있는" in out
+    assert "조코와 스포라녹스를 함께 먹어도 되는지" in out
+    assert "119" in out
+
+
+def test_no_finding_is_not_called_safe():
+    out = render(S.check(["노바스크"]))
+    assert "안전하다는 뜻은 아니니" in out

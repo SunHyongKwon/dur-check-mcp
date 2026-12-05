@@ -10,9 +10,18 @@ PLAIN = {
     "노인주의": "고령자가 먹을 때 부작용이 생기기 쉬워 주의하도록 지정된 성분입니다.",
 }
 SERIOUS = ("병용금기", "같은 성분 중복", "효능군 중복", "임부금기", "특정연령대금기")
+SCOPE = ("식약처 DUR 공공데이터에 있는 병용금기, 같은 성분 중복, 효능군 중복, 고령자 주의 항목만 대조합니다. "
+         "건강기능식품, 한약, 음식과의 상호작용은 확인하지 않습니다.")
+EMERGENCY = "숨이 차거나 의식이 흐려지는 등 응급 증상이 있으면 이 결과를 기다리지 말고 바로 119에 연락하세요."
+QUESTIONS = {
+    "병용금기": "{a_wa} {b_eul} 함께 먹어도 되는지, 바꿔야 한다면 어느 쪽인지 여쭤보세요.",
+    "같은 성분 중복": "{a_wa} {b}에 같은 성분({i})이 있는데 둘 다 먹어도 되는지, 하루 총량은 얼마인지 여쭤보세요.",
+    "효능군 중복": "{a_wa} {b_i} 같은 종류의 약인데 둘 다 필요한지 여쭤보세요.",
+}
+POLY_THRESHOLD = 10
 CHANGE_LINE = "복용을 바꾸는 판단은 처방한 의사나 약사와 상의하세요."
 DISCLAIMER = ("이 결과는 식품의약품안전처 DUR(의약품안전사용서비스) 공공데이터를 그대로 대조한 정보입니다. "
-              "진단이나 처방이 아닙니다. 약을 끊거나 바꾸지 말고, 이 결과를 들고 약사나 의사와 상담하세요.")
+              "진단, 처방, 복약지도가 아닙니다. 약을 끊거나 바꾸지 말고, 이 결과를 들고 약사나 의사와 상담하세요.")
 
 
 def render(result: dict) -> str:
@@ -24,7 +33,7 @@ def render(result: dict) -> str:
     resolved = [d for d in drugs if d["status"] == "resolved"]
     missing = [d for d in drugs if d["status"] != "resolved"]
 
-    out = ["## 복약 점검 결과", ""]
+    out = ["## 복약 점검 결과", "", f"> {SCOPE}", ""]
     if not drugs:
         out += ["약 이름을 찾지 못했습니다. 먹고 있는 약 이름을 쉼표로 나눠 보내 주세요. 예: 노바스크, 리피토, 타이레놀", "", f"> {DISCLAIMER}"]
         return "\n".join(out)
@@ -49,7 +58,7 @@ def render(result: dict) -> str:
             out.append(f"| {f['type']} | {' + '.join(f['drugs'])} | {', '.join(x for x in f['ingredients'] if x)} | {one_line(f['reason']) or '-'} |")
         out += [""] + [f"- {t}: {PLAIN[t]}" for t in dict.fromkeys(f["type"] for f in serious)]
     else:
-        out.append("DUR 병용금기, 같은 성분 중복, 효능군 중복에 해당하는 조합이 없습니다.")
+        out.append("공개 DUR 자료에서 병용금기, 같은 성분 중복, 효능군 중복 조합을 찾지 못했습니다. 안전하다는 뜻은 아니니 약을 바꾸기 전에는 약사와 확인하세요.")
     out.append("")
 
     title = "### 3. 고령자 주의" + ("" if result.get("age") is not None else " (65세 이상이라면)")
@@ -69,6 +78,22 @@ def render(result: dict) -> str:
             out.append(f"- {f['drugs'][0]} ({', '.join(x for x in f['ingredients'] if x)}): {f['type']} {f['reason']}")
         out.append("")
 
+    qs, asked = [], set()
+    for f in serious:
+        tmpl = QUESTIONS.get(f["type"])
+        pair = tuple(f["drugs"])
+        if tmpl and len(pair) == 2 and pair not in asked:
+            asked.add(pair)
+            a, b = pair
+            qs.append(tmpl.format(a_wa=josa(a, "와", "과"), b=b, b_eul=josa(b, "를", "을"), b_i=josa(b, "가", "이"),
+                                  i=", ".join(x for x in f["ingredients"] if x)))
+    if qs:
+        out += ["### 약사·의사에게 물어볼 것", ""] + [f"{n}. {q}" for n, q in enumerate(qs, 1)] + [""]
+
+    n_ingr = len({i for d in resolved for i in d["ingredients"]})
+    if n_ingr >= POLY_THRESHOLD:
+        out += [f"- 확인한 성분이 {n_ingr}개입니다. 여러 약을 오래 드시면 국민건강보험공단 '다제약물 관리사업'(약사가 집으로 찾아가 약을 정리해 주는 무료 상담)을 이용할 수 있는지 공단(1577-1000)에 문의해 보세요.", ""]
+
     if missing:
         out += ["### 찾지 못한 약", ""]
         for d in missing:
@@ -78,10 +103,18 @@ def render(result: dict) -> str:
     if result.get("truncated"):
         out += ["- 한 번에 15개까지만 확인합니다. 나머지는 따로 보내 주세요.", ""]
 
-    out += [f"> {DISCLAIMER}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
+    out += [f"> {DISCLAIMER}", f"> {EMERGENCY}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
     if result.get("change_question"):
         out += ["", f"**{CHANGE_LINE}**"]
     return "\n".join(out)
+
+
+def josa(word: str, without: str, with_final: str) -> str:
+    last = next((ch for ch in reversed(word) if ch.strip()), "")
+    code = ord(last) - 0xAC00 if last else -1
+    if 0 <= code < 11172:
+        return word + (with_final if code % 28 else without)
+    return f"{word}{without}({with_final})"
 
 
 def one_line(s: str) -> str:
