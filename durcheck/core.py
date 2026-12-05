@@ -355,7 +355,7 @@ class Snapshot:
                                          "reason": f"{r.get('AGE_BASE')}: {(r.get('PROHBT_CONTENT') or '').strip()}", "remark": ""})
             for kind, label, fieldname in (("cpcty", "용량주의", "MAX_QTY"), ("mdctn", "투여기간주의", "MAX_DOSAGE_TERM")):
                 for r in self.rows.get(kind, []):
-                    if self.side_applies(r, "", d.mcodes):
+                    if r.get(fieldname) and self.side_applies(r, "", d.mcodes):
                         findings.append({"type": label, "drugs": [d.query], "ingredients": [r.get("INGR_NAME")],
                                          "reason": f"기준: {r.get(fieldname)}", "remark": "", "info": True})
 
