@@ -17,7 +17,7 @@ DCODE = re.compile(r"\[(D\d+)\]")
 DOSE = re.compile(r"\d+(\.\d+)?\s*(mg|밀리그램|밀리그람|mcg|마이크로그램|g|그램|ml|밀리리터|%|정|캡슐|t|tab)?", re.I)
 NOISE = re.compile(r"[\s\-_.,·/]+")
 MAX_DRUGS = 15
-FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제")
+FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "시럽")
 
 
 def norm(s: str) -> str:
@@ -51,11 +51,13 @@ class Snapshot:
             if r.get("DEL_YN") == "삭제":
                 continue
             self.rows.setdefault(kind, []).append(r)
-        self.products = [
-            (seq, name, norm(name), strip_dose(re.sub(r"\(.*?\)", "", name)), eng or "")
-            for seq, name, eng in db.execute(
-                "select item_seq, item_name, ingr_eng from product where cancel = '정상' order by item_seq")
+        allp = [
+            (seq, name, norm(name), strip_dose(re.sub(r"\(.*?\)", "", name)), eng or "", cancel or "")
+            for seq, name, eng, cancel in db.execute(
+                "select item_seq, item_name, ingr_eng, cancel from product order by item_seq")
         ]
+        self.products = [p for p in allp if p[5] == "정상"]
+        self.products_other = [p for p in allp if p[5] != "정상" and "수출용" not in p[1]]
         self.comp: dict[str, list[tuple[str, str]]] = {}
         self.mname: dict[str, str] = {}
         for seq, code, nm in db.execute("select item_seq, mtral_code, mtral_nm from component order by item_seq, mtral_code"):
@@ -105,6 +107,9 @@ class Snapshot:
         self.dname = dname
         self.deng = sorted(((e, d) for d, e in deng.items()), key=lambda x: (-len(x[0]), x[1]))
         self.dnames_norm = sorted((norm(n), d) for d, n in dname.items() if n)
+        stems = {self._stem(p[3]) for p in self.products if p[3]}
+        self.ingredient_targets = {n for n, _ in self.mnames_norm} | {n for n, _ in self.dnames_norm}
+        self.fuzzy_targets = sorted({n for n, _ in self.mnames_norm} | {n for n, _ in self.dnames_norm} | {s for s in stems if len(s) >= 3})
 
     def product_codes(self, seq: str, eng: str) -> frozenset:
         comp = self.comp.get(seq)
@@ -141,46 +146,134 @@ class Snapshot:
         return sorted(d for d, ms in self.dmap.items() if ms & mcodes)
 
     # ---- resolution -----------------------------------------------------
-    def resolve(self, query: str) -> Drug:
+    def _stem(self, key: str) -> str:
+        for i in range(2, len(key)):
+            if key[i:].startswith(FORMS) or key[i].isdigit():
+                return key[:i]
+        return key
+
+    def _is_exact(self, name: str, key: str) -> bool:
+        rest = strip_dose(re.sub(r"\(.*?\)", "", name))[len(key):]
+        return rest == "" or rest.startswith(FORMS)
+
+    def _match_products(self, key: str, pool) -> tuple[Drug | None, list[str]]:
+        hits = [p for p in pool if p[3].startswith(key)] if len(key) >= 2 else []
+        groups: dict[frozenset, list] = {}
+        for seq, name, _n, _k, eng, status in hits:
+            ms = self.product_codes(seq, eng)
+            if ms:
+                gk = frozenset(self.dcodes(ms)) or ms
+                groups.setdefault(gk, []).append((name, seq, ms, status))
+        exact_groups = {g: mem for g, mem in groups.items() if any(self._is_exact(m[0], key) for m in mem)}
+        if not exact_groups:
+            weak = sorted({self._stem(p[3]) for p in hits}, key=lambda x: (len(x), x))[:3]
+            return None, weak
+        def domestic(mem):
+            return sum("수출" not in m[0] for m in mem)
+        gk, members = sorted(exact_groups.items(), key=lambda g: (-domestic(g[1]), -len(g[1]), min(m[:2] for m in g[1])))[0]
+        name, seq, ms, status = min(members, key=lambda m: (not self._is_exact(m[0], key), "수출" in m[0], len(m[0]), m[0], m[1]))
+        note = ""
+        if len(exact_groups) > 1:
+            others = sorted({m[0] for g, mem in exact_groups.items() if g != gk for m in mem}, key=lambda x: (len(x), x))[:2]
+            note = f"같은 이름으로 성분이 다른 제품({', '.join(others)} 등)도 있어 {name} 기준으로 확인했습니다. 다른 제품이면 포장에 적힌 제품명을 그대로 보내 주세요."
+        if status != "정상":
+            note = (note + " " if note else "") + f"이 제품은 현재 식약처 허가 목록에서 '{status}' 상태입니다. 지금 드시는 약이 맞는지 포장을 확인해 주세요."
+        return Drug(query="", status="resolved", product=name, item_seq=seq, match="product",
+                    ingredients=sorted({self.mname.get(c, c) for c in ms}), mcodes=ms, note=note), []
+
+    def _match_ingredient(self, key: str) -> tuple[Drug | None, list[str]]:
+        if len(key) < 2:
+            return None, []
+        cands = [c for n, c in self.mnames_norm if n == key] or [c for n, c in self.mnames_norm if n.startswith(key)]
+        dh = [d for n, d in self.dnames_norm if n == key] or [d for n, d in self.dnames_norm if n.startswith(key)]
+        if not cands and not dh:
+            return None, []
+        groups: dict[frozenset, set] = {}
+        loose = []
+        for c in cands:
+            ds = frozenset(self.dcodes(frozenset([c])))
+            if ds:
+                groups.setdefault(ds, set()).add(c)
+            else:
+                loose.append(c)
+        for d in dh:
+            groups.setdefault(frozenset([d]), set()).update(self.dmap[d])
+        for c in loose:
+            nm = norm(self.mname.get(c, ""))
+            home = next((g for g, ms in groups.items() if any(norm(self.mname.get(m, "")) == nm for m in ms)), None)
+            groups.setdefault(home or frozenset([c]), set()).add(c)
+        merged: dict[frozenset, set] = {}
+        for g, ms in groups.items():
+            k = next((m for m in merged if m & g), g)
+            merged.setdefault(k, set()).update(ms)
+        if len(merged) > 1:
+            names = sorted({self.mname.get(c, c) for ms in merged.values() for c in ms if not c.startswith("@")}, key=len)[:3]
+            return None, names
+        ms = frozenset(next(iter(merged.values())))
+        real = sorted({self.mname[c] for c in ms if c in self.mname and not c.startswith("@")}) or \
+            sorted({self.mname.get(c, c) for c in ms if c.startswith("@")})
+        base = min(real, key=lambda n: (len(n), n))
+        return Drug(query="", status="resolved", product=f"성분명 입력: {base}", match="ingredient",
+                    ingredients=real, mcodes=ms), []
+
+    def _match_english(self, q: str) -> Drug | None:
+        e = " ".join(q.lower().split())
+        for name, d in self.deng:
+            if e == name or e.startswith(name + " "):
+                return Drug(query="", status="resolved", product=f"성분명 입력: {self.dname.get(d, d)}", match="ingredient",
+                            ingredients=[self.dname.get(d, d)], mcodes=frozenset(self.dmap[d]))
+        return None
+
+    def _fuzzy(self, key: str) -> tuple[str | None, list[str]]:
+        if len(key) < 3:
+            return None, []
+        jq = jamo(key)
+        best: dict[int, set] = {0: set(), 1: set(), 2: set()}
+        for target in self.fuzzy_targets:
+            if abs(len(target) - len(key)) > 1:
+                continue
+            dist = bounded_lev(jq, jamo(target), 2)
+            if dist <= 2:
+                best[dist].add(target)
+        if not best[0] and len(best[1]) == 1:
+            return next(iter(best[1])), []
+        return None, sorted(best[1] | best[2], key=lambda x: (len(x), x))[:3]
+
+    def resolve(self, query: str, _depth: int = 0) -> Drug:
         q = (query or "").strip()
         if not q:
             return Drug(query=query, status="empty")
+        if re.fullmatch(r"[A-Za-z][A-Za-z\s\-]+", q):
+            d = self._match_english(q)
+            if d:
+                d.query = q
+                return d
         key = strip_dose(re.sub(r"\(.*?\)", "", q)) or norm(q)
-        hits = [p for p in self.products if p[3].startswith(key)] if len(key) >= 2 else []
-        if hits:
-            groups: dict[frozenset, list] = {}
-            for seq, name, _n, _k, eng in hits:
-                ms = self.product_codes(seq, eng)
-                if ms:
-                    gk = frozenset(self.dcodes(ms)) or ms
-                    groups.setdefault(gk, []).append((name, seq, ms))
-            if groups:
-                def exact(members):
-                    return any(strip_dose(re.sub(r"\(.*?\)", "", m[0]))[len(key):].startswith(FORMS) for m in members)
-                _gk, members = sorted(groups.items(), key=lambda g: (not exact(g[1]), -len(g[1]), min(m[:2] for m in g[1])))[0]
-                name, seq, ms = min(members, key=lambda m: (not exact([m]), len(m[0]), m[0], m[1]))
-                note = ""
-                rivals = [g for g, mem in groups.items() if g != _gk and exact(mem)]
-                if len(groups) > 1 and (rivals or not exact(members)):
-                    pool = rivals or [g for g in groups if g != _gk]
-                    others = sorted({m[0] for g in pool for m in groups[g]}, key=lambda x: (len(x), x))[:2]
-                    note = f"같은 이름으로 성분이 다른 제품({', '.join(others)} 등)도 있어 {name} 기준으로 확인했습니다. 다른 제품이면 포장에 적힌 제품명을 그대로 보내 주세요."
-                return Drug(query=q, status="resolved", product=name, item_seq=seq, match="product",
-                            ingredients=sorted({self.mname.get(c, c) for c in ms}), mcodes=ms, note=note)
-        ing = [c for n, c in self.mnames_norm if len(key) >= 2 and n.startswith(key)] or \
-              [c for n, c in self.mnames_norm if len(key) >= 3 and key in n]
-        if ing:
-            base = min((self.mname[c] for c in ing), key=lambda n: (len(n), n))
-            ds = set(self.dcodes(frozenset(ing)))
-            ms = frozenset(c for c in ing if base in self.mname[c] or (ds and set(self.dcodes(frozenset([c]))) & ds))
-            return Drug(query=q, status="resolved", product=f"성분명 입력: {base}", match="ingredient",
-                        ingredients=sorted({self.mname[c] for c in ms}), mcodes=ms)
-        dh = [d for n, d in self.dnames_norm if len(key) >= 2 and n.startswith(key)]
-        if dh:
-            d = min(dh, key=lambda x: (len(self.dname[x]), x))
-            return Drug(query=q, status="resolved", product=f"성분명 입력: {self.dname[d]}", match="ingredient",
-                        ingredients=[self.dname[d]], mcodes=frozenset(self.dmap[d]))
-        return Drug(query=q, status="not_found", suggestions=self.suggest(key))
+        d, weak = self._match_products(key, self.products)
+        if d:
+            d.query = q
+            return d
+        d, ing_alts = self._match_ingredient(key)
+        if d:
+            d.query = q
+            return d
+        d, _ = self._match_products(key, self.products_other)
+        if d:
+            d.query = q
+            return d
+        if _depth == 0:
+            fixed, near = self._fuzzy(key)
+            if fixed:
+                d = self._match_ingredient(fixed)[0] if fixed in self.ingredient_targets else None
+                d = d or self.resolve(fixed, _depth=1)
+                if d.status == "resolved":
+                    d.query = q
+                    d.note = (d.note + " " if d.note else "") + f"'{q}'을(를) '{fixed}'(으)로 알아듣고 확인했습니다. 다른 약이면 포장에 적힌 이름을 보내 주세요."
+                    return d
+        else:
+            near = []
+        sugg = list(dict.fromkeys(ing_alts + weak + near + self.suggest(key)))[:3]
+        return Drug(query=q, status="not_found", suggestions=sugg)
 
     def suggest(self, key: str, n: int = 3) -> list[str]:
         if len(key) < 2:
@@ -188,7 +281,7 @@ class Snapshot:
         grams = {key[i:i + 2] for i in range(len(key) - 1)}
         scored = []
         seen = set()
-        for _seq, name, _n, k, _e in self.products:
+        for _seq, name, _n, k, _e, _s in self.products:
             base = re.sub(r"\(.*?\)", "", name)
             short = re.split(r"\d", base)[0]
             if short in seen or not k:
@@ -279,6 +372,36 @@ class Snapshot:
             "snapshot_date": self.meta.get("snapshot_date"),
             "source": self.meta.get("source"),
         }
+
+
+def jamo(s: str) -> str:
+    out = []
+    for ch in s:
+        c = ord(ch) - 0xAC00
+        if 0 <= c < 11172:
+            out.append(chr(0x1100 + c // 588))
+            out.append(chr(0x1161 + (c % 588) // 28))
+            if c % 28:
+                out.append(chr(0x11A7 + c % 28))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def bounded_lev(a: str, b: str, k: int) -> int:
+    if abs(len(a) - len(b)) > k:
+        return k + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        lo = k + 1
+        for j, cb in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+            lo = min(lo, cur[j])
+        if lo > k:
+            return k + 1
+        prev = cur
+    return prev[-1]
 
 
 def age_matches(base: str, age: int) -> bool:
