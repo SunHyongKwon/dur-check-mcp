@@ -14,10 +14,12 @@ from pathlib import Path
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "snapshot.sqlite"
 MCODE = re.compile(r"\[(M\d+)\]")
 DCODE = re.compile(r"\[(D\d+)\]")
-DOSE = re.compile(r"\d+(\.\d+)?\s*(mg|밀리그램|밀리그람|mcg|마이크로그램|g|그램|ml|밀리리터|%|정|캡슐|t|tab)?", re.I)
+DOSE = re.compile(r"\d+(\.\d+)?\s*(mg|밀리그램|밀리그람|밀리리터|밀리|미리그램|미리|mcg|마이크로그램|g|그램|ml|%|정|캡슐|t|tab)?", re.I)
+STRENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(?:mg|밀리그램|밀리그람|밀리|미리그램|미리)?", re.I)
 NOISE = re.compile(r"[\s\-_.,·/]+")
 MAX_DRUGS = 15
-FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "시럽")
+FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "설하", "흡입", "점비", "외용")
+NON_ORAL = ("주사", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
 
 
 def norm(s: str) -> str:
@@ -156,7 +158,11 @@ class Snapshot:
         rest = strip_dose(re.sub(r"\(.*?\)", "", name))[len(key):]
         return rest == "" or rest.startswith(FORMS)
 
-    def _match_products(self, key: str, pool) -> tuple[Drug | None, list[str]]:
+    def _non_oral(self, name: str, key: str) -> bool:
+        rest = norm(re.sub(r"\(.*?\)", "", name))[len(key):]
+        return rest.startswith(NON_ORAL) or any(m in rest for m in NON_ORAL if len(m) >= 2)
+
+    def _match_products(self, key: str, pool, strengths: tuple = ()) -> tuple[Drug | None, list[str]]:
         hits = [p for p in pool if p[3].startswith(key)] if len(key) >= 2 else []
         groups: dict[frozenset, list] = {}
         for seq, name, _n, _k, eng, status in hits:
@@ -170,12 +176,27 @@ class Snapshot:
             return None, weak
         def domestic(mem):
             return sum("수출" not in m[0] for m in mem)
-        gk, members = sorted(exact_groups.items(), key=lambda g: (-domestic(g[1]), -len(g[1]), min(m[:2] for m in g[1])))[0]
-        name, seq, ms, status = min(members, key=lambda m: (not self._is_exact(m[0], key), "수출" in m[0], len(m[0]), m[0], m[1]))
+        user_non_oral = any(m in key for m in NON_ORAL if len(m) >= 2)
+
+        def form_penalty(n):
+            return 0 if user_non_oral else int(self._non_oral(n, key))
+
+        def strength_miss(n):
+            if not strengths:
+                return 0
+            nums = set(re.findall(r"\d+(?:\.\d+)?", re.sub(r"\(.*?\)", "", n)))
+            return 0 if nums & set(strengths) else 1
+
+        def has_oral(mem):
+            return any(self._is_exact(m[0], key) and not form_penalty(m[0]) for m in mem)
+        gk, members = sorted(exact_groups.items(), key=lambda g: (not has_oral(g[1]), -domestic(g[1]), -len(g[1]), min(m[:2] for m in g[1])))[0]
+        name, seq, ms, status = min(members, key=lambda m: (not self._is_exact(m[0], key), form_penalty(m[0]), strength_miss(m[0]), "수출" in m[0], len(m[0]), m[0], m[1]))
         note = ""
         if len(exact_groups) > 1:
             others = sorted({m[0] for g, mem in exact_groups.items() if g != gk for m in mem}, key=lambda x: (len(x), x))[:2]
             note = f"같은 이름으로 성분이 다른 제품({', '.join(others)} 등)도 있어 {name} 기준으로 확인했습니다. 다른 제품이면 포장에 적힌 제품명을 그대로 보내 주세요."
+        if form_penalty(name):
+            note = (note + " " if note else "") + f"같은 이름의 먹는 약을 찾지 못해 {name} 기준으로 확인했습니다. 먹는 약이면 포장에 적힌 제품명을 그대로 보내 주세요."
         if status != "정상":
             note = (note + " " if note else "") + f"이 제품은 현재 식약처 허가 목록에서 '{status}' 상태입니다. 지금 드시는 약이 맞는지 포장을 확인해 주세요."
         return Drug(query="", status="resolved", product=name, item_seq=seq, match="product",
@@ -249,7 +270,8 @@ class Snapshot:
                 d.query = q
                 return d
         key = strip_dose(re.sub(r"\(.*?\)", "", q)) or norm(q)
-        d, weak = self._match_products(key, self.products)
+        strengths = tuple(m.group(1) for m in STRENGTH.finditer(re.sub(r"\(.*?\)", "", q)))
+        d, weak = self._match_products(key, self.products, strengths)
         if d:
             d.query = q
             return d
@@ -257,7 +279,13 @@ class Snapshot:
         if d:
             d.query = q
             return d
-        d, _ = self._match_products(key, self.products_other)
+        stem = self._stem(key)
+        if stem != key and re.fullmatch("(" + "|".join(FORMS) + ")+", key[len(stem):]):
+            d = self._match_products(stem, self.products, strengths)[0] or self._match_ingredient(stem)[0]
+            if d:
+                d.query = q
+                return d
+        d, _ = self._match_products(key, self.products_other, strengths)
         if d:
             d.query = q
             return d
@@ -273,7 +301,8 @@ class Snapshot:
         else:
             near = []
         sugg = list(dict.fromkeys(ing_alts + weak + near + self.suggest(key)))[:3]
-        return Drug(query=q, status="not_found", suggestions=sugg)
+        note = "영문 상품명은 찾지 못합니다. 포장에 적힌 한글 제품명이나 성분명으로 보내 주세요." if re.fullmatch(r"[A-Za-z0-9\s\-]+", q) else ""
+        return Drug(query=q, status="not_found", suggestions=sugg, note=note)
 
     def suggest(self, key: str, n: int = 3) -> list[str]:
         if len(key) < 2:
@@ -366,6 +395,7 @@ class Snapshot:
             "drugs": [d.__dict__ | {"mcodes": sorted(d.mcodes)} for d in drugs],
             "findings": findings,
             "truncated": truncated,
+            "omitted": uniq[MAX_DRUGS:],
             "age": age,
             "pregnant": pregnant,
             "change_question": bool(change_question),

@@ -98,10 +98,12 @@ def render(result: dict) -> str:
         out += ["### 찾지 못한 약", ""]
         for d in missing:
             hint = f" 혹시 {', '.join(d['suggestions'])} 중 하나인가요?" if d.get("suggestions") else ""
-            out.append(f"- {d['query'] or '(빈 값)'}: 허가 의약품 목록에서 찾지 못해 판정에서 뺐습니다.{hint}")
+            extra = f" {d['note']}" if d.get("note") else ""
+            out.append(f"- {d['query'] or '(빈 값)'}: 허가 의약품 목록에서 찾지 못해 판정에서 뺐습니다.{hint}{extra}")
         out.append("")
     if result.get("truncated"):
-        out += ["- 한 번에 15개까지만 확인합니다. 나머지는 따로 보내 주세요.", ""]
+        rest = ", ".join(result.get("omitted") or [])
+        out += [f"- 한 번에 15개까지만 확인합니다. 확인하지 않은 약: {rest}. 나머지는 따로 보내 주세요." if rest else "- 한 번에 15개까지만 확인합니다. 나머지는 따로 보내 주세요.", ""]
 
     out += [f"> {DISCLAIMER}", f"> {EMERGENCY}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
     if result.get("change_question"):

@@ -91,3 +91,31 @@ def test_report_has_scope_questions_and_emergency_line():
 def test_no_finding_is_not_called_safe():
     out = render(S.check(["노바스크"]))
     assert "안전하다는 뜻은 아니니" in out
+
+
+def test_prefers_oral_and_matching_strength():
+    assert "정" in S.resolve("라미실").product
+    assert "크림" in S.resolve("라미실크림").product
+    assert "50" in S.resolve("자누비아50").product
+    assert "10" in S.resolve("리피토 10밀리").product
+
+
+def test_non_oral_only_match_is_flagged():
+    d = S.resolve("가스터")
+    assert d.status == "resolved" and "먹는 약" in d.note
+
+
+def test_form_suffix_falls_back_to_ingredient():
+    assert S.resolve("니트로글리세린 설하정").status == "resolved"
+
+
+def test_english_brand_not_found_has_hint():
+    d = S.resolve("Tylenol")
+    assert d.status == "not_found" and "한글" in d.note
+
+
+def test_truncation_lists_omitted():
+    names = ["타이레놀", "조코", "노바스크", "리피토", "아스피린", "코자", "자누비아", "아마릴", "라식스", "플라빅스",
+             "엘리퀴스", "넥시움", "가스모틴", "스틸녹스", "자낙스", "렉사프로", "글루코파지"]
+    text = render(S.check(names))
+    assert "확인하지 않은 약: 렉사프로, 글루코파지" in text
