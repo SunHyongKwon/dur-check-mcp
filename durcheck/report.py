@@ -105,6 +105,9 @@ def render(result: dict) -> str:
             if PII.search(d["query"] or ""):
                 out.append(f"- {PII_LABEL}: 약 이름이 아니어서 판정에서 뺐습니다. 이름, 주민등록번호, 연락처는 보내지 마세요.")
                 continue
+            if (d.get("note") or "").startswith("건강기능식품"):
+                out.append(f"- {d['query']}: {d['note']}")
+                continue
             hint = f" 혹시 {', '.join(d['suggestions'])} 중 하나인가요?" if d.get("suggestions") else ""
             extra = f" {d['note']}" if d.get("note") else ""
             out.append(f"- {d['query'] or '(빈 값)'}: 허가 의약품 목록에서 찾지 못해 판정에서 뺐습니다.{hint}{extra}")
