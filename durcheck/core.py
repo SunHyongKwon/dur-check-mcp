@@ -20,10 +20,14 @@ DOSE = re.compile(r"\d+(\.\d+)?\s*(mg|밀리그램|밀리그람|밀리리터|밀
 STRENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(?:mg|밀리그램|밀리그람|밀리|미리그램|미리)?", re.I)
 NOISE = re.compile(r"[\s\-_.,·/]+")
 MAX_DRUGS = 15
+SALTS = re.compile(r".{0,14}(염|레이트|네이트|수화물|무수물|나트륨|칼륨|칼슘|마그네슘|에스테르)")
+CATEGORY = re.compile(r".+(약|제)$")
+SUPPLEMENT = re.compile(r"(영양제|건강기능식품|건기식|보충제|쉐이크|음료)")
+QTY = re.compile(r"^(\d+|한|두|세|네|반|하나|둘)?\s*(알|정|포|개|캡슐|봉|병|스푼|번)$")
 SEARCH_MIN_SIM = 0.8
 SEARCH_MARGIN = 0.08
-FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "설하", "흡입", "점비", "외용")
-NON_ORAL = ("주사", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
+FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "설하", "흡입", "점비", "외용", "당의", "정제", "필름코팅", "코팅")
+NON_ORAL = ("흡입기", "주사", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
 
 
 def norm(s: str) -> str:
@@ -116,7 +120,8 @@ class Snapshot:
         stems = {self._stem(p[3]) for p in self.products if p[3]}
         self.ingredient_targets = {n for n, _ in self.mnames_norm} | {n for n, _ in self.dnames_norm}
         self.fuzzy_targets = sorted({n for n, _ in self.mnames_norm} | {n for n, _ in self.dnames_norm} | {s for s in stems if len(s) >= 3})
-        self._index = HybridIndex(self.fuzzy_targets, jamo)
+        from collections import Counter
+        self._index = HybridIndex(self.fuzzy_targets, jamo, phonetic_cost, Counter(self._stem(p[3]) for p in self.products if p[3]))
 
     def product_codes(self, seq: str, eng: str) -> frozenset:
         comp = self.comp.get(seq)
@@ -232,6 +237,11 @@ class Snapshot:
         for g, ms in groups.items():
             k = next((m for m in merged if m & g), g)
             merged.setdefault(k, set()).update(ms)
+        exact = any(n == key for n, _ in self.mnames_norm)
+        if len(merged) > 1 and not exact and len(key) >= 4:
+            rests = {norm(self.mname.get(c, ""))[len(key):] for ms in merged.values() for c in ms if not c.startswith("@")}
+            if rests and all(r == "" or SALTS.fullmatch(r) for r in rests):
+                merged = {frozenset().union(*merged.keys()): set().union(*merged.values())}
         if len(merged) > 1:
             names = sorted({self.mname.get(c, c) for ms in merged.values() for c in ms if not c.startswith("@")}, key=len)[:3]
             return None, names
@@ -306,6 +316,8 @@ class Snapshot:
             return d
         if _depth == 0:
             fixed, near = self._fuzzy(key)
+            if fixed and (weak or (len(key) < 4 and phonetic_cost(jamo(key), jamo(fixed)) >= 1)):
+                near, fixed = [fixed] + near, None
             if fixed:
                 d = self._match_ingredient(fixed)[0] if fixed in self.ingredient_targets else None
                 d = d or self.resolve(fixed, _depth=1)
@@ -313,7 +325,9 @@ class Snapshot:
                     d.query = q
                     d.note = (d.note + " " if d.note else "") + f"'{q}'을(를) '{fixed}'(으)로 알아듣고 확인했습니다. 다른 약이면 포장에 적힌 이름을 보내 주세요."
                     return d
-            hit, alts = self._hybrid(key)
+            hit, alts = (None, []) if weak else self._hybrid(key)
+            if hit and len(key) < 4 and phonetic_cost(jamo(key), jamo(hit)) >= 1:
+                hit, alts = None, [hit] + alts
             if hit:
                 d = self._match_ingredient(hit)[0] if hit in self.ingredient_targets else None
                 d = d or self.resolve(hit, _depth=1)
@@ -324,7 +338,16 @@ class Snapshot:
             near = list(dict.fromkeys(near + alts))
         else:
             near = []
-        sugg = list(dict.fromkeys(ing_alts + weak + near + self.suggest(key)))[:3]
+        sugg = [x for x in dict.fromkeys(ing_alts + weak + near + self.suggest(key)) if not re.match(r"[MD]\d", x)][:3]
+        if SUPPLEMENT.search(q):
+            return Drug(query=q, status="not_found", note="건강기능식품과 영양제는 식약처 DUR 대조 대상이 아니라 판정에서 뺐습니다.")
+        raw = [t for t in re.split(r"\s+", re.sub(r"\(.*?\)", "", q)) if t]
+        tokens = [t for t in raw if not QTY.match(t) and not (CATEGORY.match(t) and len(raw) > 1 and self.resolve(t, _depth=1).status != "resolved")]
+        if _depth == 0 and len(tokens) == 1 and tokens[0] != q.strip():
+            d = self.resolve(tokens[0], _depth=1)
+            if d.status == "resolved":
+                d.query = q
+                return d
         note = "영문 상품명은 찾지 못합니다. 포장에 적힌 한글 제품명이나 성분명으로 보내 주세요." if re.fullmatch(r"[A-Za-z0-9\s\-]+", q) else ""
         return Drug(query=q, status="not_found", suggestions=sugg, note=note)
 
@@ -440,6 +463,26 @@ def jamo(s: str) -> str:
         else:
             out.append(ch)
     return "".join(out)
+
+
+NEAR = [set(g) for g in ("\u1100\u1101\u110f", "\u1103\u1104\u1110", "\u1107\u1108\u1111", "\u1109\u110a", "\u110c\u110d\u110e",
+                           "\u1162\u1166", "\u1164\u1168", "\u116b\u116c\u1170", "\u11ab\u11bc\u11b7")]
+
+
+def sub_cost(a: str, b: str) -> float:
+    if a == b:
+        return 0.0
+    return 0.3 if any(a in g and b in g for g in NEAR) else 1.0
+
+
+def phonetic_cost(a: str, b: str) -> float:
+    prev = [float(j) for j in range(len(b) + 1)]
+    for i, ca in enumerate(a, 1):
+        cur = [float(i)]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + sub_cost(ca, cb)))
+        prev = cur
+    return prev[-1]
 
 
 def bounded_lev(a: str, b: str, k: int) -> int:

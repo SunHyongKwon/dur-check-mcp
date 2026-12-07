@@ -49,9 +49,11 @@ def lev(a: str, b: str) -> int:
 class HybridIndex:
     """Candidate search over normalized names. jamo_fn maps a string to its jamo sequence."""
 
-    def __init__(self, targets: list[str], jamo_fn):
+    def __init__(self, targets: list[str], jamo_fn, dist_fn=None, weight=None):
         self.targets = targets
+        self.weight = weight or {}
         self.jamo_fn = jamo_fn
+        self.dist_fn = dist_fn or lev
         self.tj = [jamo_fn(t) for t in targets]
         self.char = BM25([ngrams(t, 2) + ngrams(t, 3) for t in targets])
         self.jam = BM25([ngrams(j, 3) for j in self.tj])
@@ -68,7 +70,7 @@ class HybridIndex:
         rer = []
         for i in cand:
             tj = self.tj[i]
-            sim = 1 - lev(qj, tj) / max(len(qj), len(tj))
+            sim = 1 - self.dist_fn(qj, tj) / max(len(qj), len(tj))
             rer.append((self.targets[i], round(sim, 4)))
-        rer.sort(key=lambda x: (-x[1], len(x[0]), x[0]))
+        rer.sort(key=lambda x: (-x[1], -self.weight.get(x[0], 0), len(x[0]), x[0]))
         return rer[:k]

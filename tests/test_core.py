@@ -129,3 +129,12 @@ def test_pii_like_values_are_not_echoed():
 
 def test_report_states_ai_role():
     assert "생성형 AI가 문장에서 약 이름을 읽고" in render(S.check(["타이레놀"]))
+
+
+def test_hybrid_search_fixes_near_typos_but_not_supplements():
+    assert S.resolve("크레스또").status == "resolved"
+    assert S.resolve("수면제 스틸녹스").status == "resolved"
+    assert S.resolve("타이레놀 두알").status == "resolved"
+    assert S.resolve("비타민D 영양제").status == "not_found"
+    assert S.resolve("프로틴 쉐이크").status == "not_found"
+    assert S.resolve("루테인").status == "not_found"
