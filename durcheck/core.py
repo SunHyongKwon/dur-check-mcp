@@ -11,6 +11,8 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .search import HybridIndex
+
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "snapshot.sqlite"
 MCODE = re.compile(r"\[(M\d+)\]")
 DCODE = re.compile(r"\[(D\d+)\]")
@@ -18,6 +20,8 @@ DOSE = re.compile(r"\d+(\.\d+)?\s*(mg|밀리그램|밀리그람|밀리리터|밀
 STRENGTH = re.compile(r"(\d+(?:\.\d+)?)\s*(?:mg|밀리그램|밀리그람|밀리|미리그램|미리)?", re.I)
 NOISE = re.compile(r"[\s\-_.,·/]+")
 MAX_DRUGS = 15
+SEARCH_MIN_SIM = 0.8
+SEARCH_MARGIN = 0.08
 FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "설하", "흡입", "점비", "외용")
 NON_ORAL = ("주사", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
 
@@ -112,6 +116,7 @@ class Snapshot:
         stems = {self._stem(p[3]) for p in self.products if p[3]}
         self.ingredient_targets = {n for n, _ in self.mnames_norm} | {n for n, _ in self.dnames_norm}
         self.fuzzy_targets = sorted({n for n, _ in self.mnames_norm} | {n for n, _ in self.dnames_norm} | {s for s in stems if len(s) >= 3})
+        self._index = HybridIndex(self.fuzzy_targets, jamo)
 
     def product_codes(self, seq: str, eng: str) -> frozenset:
         comp = self.comp.get(seq)
@@ -260,6 +265,16 @@ class Snapshot:
             return next(iter(best[1])), []
         return None, sorted(best[1] | best[2], key=lambda x: (len(x), x))[:3]
 
+    def _hybrid(self, key: str) -> tuple[str | None, list[str]]:
+        hits = self._index.search(key)
+        if not hits:
+            return None, []
+        top, sim = hits[0]
+        second = next((s for t, s in hits[1:] if t != top), 0.0)
+        if sim >= SEARCH_MIN_SIM and sim - second >= SEARCH_MARGIN:
+            return top, []
+        return None, [t for t, s in hits[:3] if s >= 0.5]
+
     def resolve(self, query: str, _depth: int = 0) -> Drug:
         q = (query or "").strip()
         if not q:
@@ -298,6 +313,15 @@ class Snapshot:
                     d.query = q
                     d.note = (d.note + " " if d.note else "") + f"'{q}'을(를) '{fixed}'(으)로 알아듣고 확인했습니다. 다른 약이면 포장에 적힌 이름을 보내 주세요."
                     return d
+            hit, alts = self._hybrid(key)
+            if hit:
+                d = self._match_ingredient(hit)[0] if hit in self.ingredient_targets else None
+                d = d or self.resolve(hit, _depth=1)
+                if d.status == "resolved":
+                    d.query = q
+                    d.note = (d.note + " " if d.note else "") + f"'{q}'을(를) '{hit}'(으)로 알아듣고 확인했습니다. 다른 약이면 포장에 적힌 이름을 보내 주세요."
+                    return d
+            near = list(dict.fromkeys(near + alts))
         else:
             near = []
         sugg = list(dict.fromkeys(ing_alts + weak + near + self.suggest(key)))[:3]
