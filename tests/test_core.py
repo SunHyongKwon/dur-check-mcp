@@ -119,3 +119,13 @@ def test_truncation_lists_omitted():
              "엘리퀴스", "넥시움", "가스모틴", "스틸녹스", "자낙스", "렉사프로", "글루코파지"]
     text = render(S.check(names))
     assert "확인하지 않은 약: 렉사프로, 글루코파지" in text
+
+
+def test_pii_like_values_are_not_echoed():
+    text = render(S.check(["타이레놀", "900101-1234567", "010-1234-5678"]))
+    assert "1234567" not in text and "5678" not in text
+    assert "개인정보로 보이는 값" in text
+
+
+def test_report_states_ai_role():
+    assert "생성형 AI가 문장에서 약 이름을 읽고" in render(S.check(["타이레놀"]))

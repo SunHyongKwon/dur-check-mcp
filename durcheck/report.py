@@ -1,6 +1,8 @@
 """Render a check() result as a fixed-format Korean report. Same input -> same text."""
 from __future__ import annotations
 
+import re
+
 PLAIN = {
     "병용금기": "두 약을 함께 먹으면 위험할 수 있어 식약처가 '함께 쓰지 말 것'으로 지정한 조합입니다.",
     "같은 성분 중복": "같은 성분이 든 약을 두 개 먹으면 그 성분을 정해진 양보다 많이 먹게 될 수 있습니다.",
@@ -19,6 +21,9 @@ QUESTIONS = {
     "효능군 중복": "{a_wa} {b_i} 같은 종류의 약인데 둘 다 필요한지 여쭤보세요.",
 }
 POLY_THRESHOLD = 10
+AI_LINE = "생성형 AI가 문장에서 약 이름을 읽고, 판정과 이 보고서는 공공데이터를 대조하는 코드가 만듭니다."
+PII = re.compile(r"\d{6}\s*-?\s*[1-8]\d{6}|01[016789]\s*-?\s*\d{3,4}\s*-?\s*\d{4}|[\w.+-]+@[\w-]+\.[\w.]+")
+PII_LABEL = "(개인정보로 보이는 값이라 표시하지 않았습니다)"
 CHANGE_LINE = "복용을 바꾸는 판단은 처방한 의사나 약사와 상의하세요."
 DISCLAIMER = ("이 결과는 식품의약품안전처 DUR(의약품안전사용서비스) 공공데이터를 그대로 대조한 정보입니다. "
               "진단, 처방, 복약지도가 아닙니다. 약을 끊거나 바꾸지 말고, 이 결과를 들고 약사나 의사와 상담하세요.")
@@ -97,15 +102,18 @@ def render(result: dict) -> str:
     if missing:
         out += ["### 찾지 못한 약", ""]
         for d in missing:
+            if PII.search(d["query"] or ""):
+                out.append(f"- {PII_LABEL}: 약 이름이 아니어서 판정에서 뺐습니다. 이름, 주민등록번호, 연락처는 보내지 마세요.")
+                continue
             hint = f" 혹시 {', '.join(d['suggestions'])} 중 하나인가요?" if d.get("suggestions") else ""
             extra = f" {d['note']}" if d.get("note") else ""
             out.append(f"- {d['query'] or '(빈 값)'}: 허가 의약품 목록에서 찾지 못해 판정에서 뺐습니다.{hint}{extra}")
         out.append("")
     if result.get("truncated"):
-        rest = ", ".join(result.get("omitted") or [])
+        rest = ", ".join(PII_LABEL if PII.search(n) else n for n in (result.get("omitted") or []))
         out += [f"- 한 번에 15개까지만 확인합니다. 확인하지 않은 약: {rest}. 나머지는 따로 보내 주세요." if rest else "- 한 번에 15개까지만 확인합니다. 나머지는 따로 보내 주세요.", ""]
 
-    out += [f"> {DISCLAIMER}", f"> {EMERGENCY}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
+    out += [f"> {DISCLAIMER}", f"> {AI_LINE}", f"> {EMERGENCY}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
     if result.get("change_question"):
         out += ["", f"**{CHANGE_LINE}**"]
     return "\n".join(out)
