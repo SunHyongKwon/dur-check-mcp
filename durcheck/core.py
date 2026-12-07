@@ -294,6 +294,8 @@ class Snapshot:
             if d:
                 d.query = q
                 return d
+        if SUPPLEMENT.search(q):
+            return Drug(query=q, status="not_found", note="건강기능식품과 영양제는 식약처 DUR 대조 대상이 아니라 판정에서 뺐습니다.")
         key = strip_dose(re.sub(r"\(.*?\)", "", q)) or norm(q)
         strengths = tuple(m.group(1) for m in STRENGTH.finditer(re.sub(r"\(.*?\)", "", q)))
         d, weak = self._match_products(key, self.products, strengths)
@@ -339,8 +341,6 @@ class Snapshot:
         else:
             near = []
         sugg = [x for x in dict.fromkeys(ing_alts + weak + near + self.suggest(key)) if not re.match(r"[MD]\d", x)][:3]
-        if SUPPLEMENT.search(q):
-            return Drug(query=q, status="not_found", note="건강기능식품과 영양제는 식약처 DUR 대조 대상이 아니라 판정에서 뺐습니다.")
         raw = [t for t in re.split(r"\s+", re.sub(r"\(.*?\)", "", q)) if t]
         tokens = [t for t in raw if not QTY.match(t) and not (CATEGORY.match(t) and len(raw) > 1 and self.resolve(t, _depth=1).status != "resolved")]
         if _depth == 0 and len(tokens) == 1 and tokens[0] != q.strip():
