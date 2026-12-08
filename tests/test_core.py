@@ -147,3 +147,11 @@ def test_report_puts_plain_summary_first():
     assert "**조코 + 스포라녹스**: 함께 드시면 안 되는 조합" in head
     assert head.count("**울트라셋 + 타이레놀**") == 1
     assert text.index("### 한눈에 보기") < text.index("| 병용금기 | 조코 + 스포라녹스")
+
+
+def test_report_lists_names_read_from_photo():
+    result = S.check(["타이레놀정500밀리그람", "게보린"])
+    result["from_photo"] = True
+    text = render(result)
+    assert "사진에서 읽은 약 이름: 타이레놀정500밀리그람, 게보린." in text
+    assert "사진에서 읽은" not in render(S.check(["게보린"]))

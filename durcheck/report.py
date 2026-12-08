@@ -51,6 +51,9 @@ def render(result: dict) -> str:
         out += ["약 이름을 찾지 못했습니다. 먹고 있는 약 이름을 쉼표로 나눠 보내 주세요. 예: 노바스크, 리피토, 타이레놀", "", f"> {DISCLAIMER}"]
         return "\n".join(out)
     out += ["### 한눈에 보기", ""]
+    if result.get("from_photo"):
+        read = ", ".join(PII_LABEL if PII.search(d["query"] or "") else d["query"] for d in drugs)
+        out += [f"사진에서 읽은 약 이름: {read}. 잘못 읽은 이름이 있으면 포장에 적힌 이름을 글로 보내 주세요.", ""]
     if serious or elderly:
         dup_pairs = {tuple(f["drugs"]) for f in serious if f["type"] == "같은 성분 중복"}
         for f in serious:
