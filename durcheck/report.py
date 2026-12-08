@@ -11,6 +11,14 @@ PLAIN = {
     "특정연령대금기": "이 나이대에는 쓰지 않도록 지정된 성분입니다.",
     "노인주의": "고령자가 먹을 때 부작용이 생기기 쉬워 주의하도록 지정된 성분입니다.",
 }
+SIMPLE = {
+    "병용금기": "함께 드시면 안 되는 조합으로 식약처가 지정했습니다.",
+    "같은 성분 중복": "같은 성분({i})이 두 약에 다 들어 있어, 함께 드시면 그 성분을 두 번 먹게 됩니다.",
+    "효능군 중복": "같은 종류의 약이 겹칩니다. 병원이 달라 겹친 줄 모르고 처방됐을 수 있습니다.",
+    "임부금기": "임신 중에는 쓰지 않도록 지정된 약입니다.",
+    "특정연령대금기": "이 나이대에는 쓰지 않도록 지정된 약입니다.",
+    "노인주의": "어르신이 드시면 부작용이 생기기 쉬워 조심하도록 지정된 약입니다.",
+}
 SERIOUS = ("병용금기", "같은 성분 중복", "효능군 중복", "임부금기", "특정연령대금기")
 SCOPE = ("식약처 DUR 공공데이터에 있는 병용금기, 같은 성분 중복, 효능군 중복, 고령자 주의 항목만 대조합니다. "
          "건강기능식품, 한약, 음식과의 상호작용은 확인하지 않습니다.")
@@ -42,46 +50,28 @@ def render(result: dict) -> str:
     if not drugs:
         out += ["약 이름을 찾지 못했습니다. 먹고 있는 약 이름을 쉼표로 나눠 보내 주세요. 예: 노바스크, 리피토, 타이레놀", "", f"> {DISCLAIMER}"]
         return "\n".join(out)
-    counts = {}
-    for f in serious + elderly:
-        counts[f["type"]] = counts.get(f["type"], 0) + 1
-    summary = ", ".join(f"{k} {v}건" for k, v in counts.items()) or "DUR 기준으로 함께 확인할 조합이 없습니다"
-    out += [f"**요약: 약 {len(drugs)}개 중 {len(resolved)}개를 확인했습니다. {summary}.**", ""]
-
-    out += ["### 1. 확인한 약", "", "| 입력 | 확인된 제품 | 성분 |", "|---|---|---|"]
-    for d in resolved:
-        out.append(f"| {d['query']} | {d['product']} | {', '.join(d['ingredients'])} |")
-    notes = [f"- {d['query']}: {d['note']}" for d in resolved if d.get("note")]
-    if notes:
-        out += ["", *notes]
-    out.append("")
-
-    out += ["### 2. 함께 먹을 때 확인할 것", ""]
-    if serious:
-        out += ["| 구분 | 약 | 성분 | 식약처 DUR 사유 |", "|---|---|---|---|"]
+    out += ["### 한눈에 보기", ""]
+    if serious or elderly:
+        dup_pairs = {tuple(f["drugs"]) for f in serious if f["type"] == "같은 성분 중복"}
         for f in serious:
-            out.append(f"| {f['type']} | {' + '.join(f['drugs'])} | {', '.join(x for x in f['ingredients'] if x)} | {one_line(f['reason']) or '-'} |")
-        out += [""] + [f"- {t}: {PLAIN[t]}" for t in dict.fromkeys(f["type"] for f in serious)]
-    else:
-        out.append("공개 DUR 자료에서 병용금기, 같은 성분 중복, 효능군 중복 조합을 찾지 못했습니다. 안전하다는 뜻은 아니니 약을 바꾸기 전에는 약사와 확인하세요.")
-    out.append("")
-
-    title = "### 3. 고령자 주의" + ("" if result.get("age") is not None else " (65세 이상이라면)")
-    out += [title, ""]
-    if elderly:
+            if f["type"] == "효능군 중복" and tuple(f["drugs"]) in dup_pairs:
+                continue
+            names = " + ".join(f["drugs"])
+            if f["type"] == "같은 성분 중복":
+                ing = ", ".join(x for x in f["ingredients"] if x)
+                out.append(f"- **{names}**: {SIMPLE[f['type']].format(i=ing)}")
+            else:
+                why = one_line(f["reason"])
+                tail = f" (식약처 사유: {why})" if f["type"] == "병용금기" and why else ""
+                out.append(f"- **{names}**: {SIMPLE[f['type']]}{tail}")
         for f in elderly:
-            out.append(f"- {f['drugs'][0]} ({', '.join(x for x in f['ingredients'] if x)}): {one_line(f['reason']) or PLAIN['노인주의']}")
-    elif result.get("age") is not None and result["age"] < 65:
-        out.append("65세 미만이라 노인주의 항목은 확인하지 않았습니다.")
-    else:
-        out.append("해당하는 성분이 없습니다.")
-    out.append("")
-
-    if info:
-        out += ["### 4. 참고: 하루 최대 용량과 투여 기간 기준", ""]
-        for f in info:
-            out.append(f"- {f['drugs'][0]} ({', '.join(x for x in f['ingredients'] if x)}): {f['type']} {f['reason']}")
+            out.append(f"- **{f['drugs'][0]}**: {SIMPLE['노인주의']}")
         out.append("")
+        out.append("이 보고서를 약사나 의사에게 보여 주고 아래 질문을 해 보세요. 약을 마음대로 끊지는 마세요.")
+    else:
+        out.append("공개 DUR 자료에서 함께 조심할 조합을 찾지 못했습니다. 안전하다는 뜻은 아니니 약을 바꾸기 전에는 약사와 확인하세요.")
+    out.append(f"확인한 약 {len(resolved)}개 / 보낸 약 {len(drugs)}개" + (" (찾지 못한 약은 아래에 따로 적었습니다)" if missing else ""))
+    out.append("")
 
     qs, asked = [], set()
     for f in serious:
@@ -94,10 +84,6 @@ def render(result: dict) -> str:
                                   i=", ".join(x for x in f["ingredients"] if x)))
     if qs:
         out += ["### 약사·의사에게 물어볼 것", ""] + [f"{n}. {q}" for n, q in enumerate(qs, 1)] + [""]
-
-    n_ingr = len({i for d in resolved for i in d["ingredients"]})
-    if n_ingr >= POLY_THRESHOLD:
-        out += [f"- 확인한 성분이 {n_ingr}개입니다. 여러 약을 오래 드시면 국민건강보험공단 '다제약물 관리사업'(약사가 집으로 찾아가 약을 정리해 주는 무료 상담)을 이용할 수 있는지 공단(1577-1000)에 문의해 보세요.", ""]
 
     if missing:
         out += ["### 찾지 못한 약", ""]
@@ -115,6 +101,42 @@ def render(result: dict) -> str:
     if result.get("truncated"):
         rest = ", ".join(PII_LABEL if PII.search(n) else n for n in (result.get("omitted") or []))
         out += [f"- 한 번에 15개까지만 확인합니다. 확인하지 않은 약: {rest}. 나머지는 따로 보내 주세요." if rest else "- 한 번에 15개까지만 확인합니다. 나머지는 따로 보내 주세요.", ""]
+
+    n_ingr = len({i for d in resolved for i in d["ingredients"]})
+    if n_ingr >= POLY_THRESHOLD:
+        out += [f"- 확인한 성분이 {n_ingr}개입니다. 여러 약을 오래 드시면 국민건강보험공단 '다제약물 관리사업'(약사가 집으로 찾아가 약을 정리해 주는 무료 상담)을 이용할 수 있는지 공단(1577-1000)에 문의해 보세요.", ""]
+
+    out += ["---", "", "### 약사에게 보여 줄 자세한 자료", ""]
+    out += ["**확인한 약**", "", "| 입력 | 확인된 제품 | 성분 |", "|---|---|---|"]
+    for d in resolved:
+        out.append(f"| {d['query']} | {d['product']} | {', '.join(d['ingredients'])} |")
+    notes = [f"- {d['query']}: {d['note']}" for d in resolved if d.get("note")]
+    if notes:
+        out += ["", *notes]
+    out.append("")
+
+    if serious:
+        out += ["**함께 먹을 때 확인할 것 (식약처 DUR 원문)**", "", "| 구분 | 약 | 성분 | 식약처 DUR 사유 |", "|---|---|---|---|"]
+        for f in serious:
+            out.append(f"| {f['type']} | {' + '.join(f['drugs'])} | {', '.join(x for x in f['ingredients'] if x)} | {one_line(f['reason']) or '-'} |")
+        out.append("")
+
+    title = "**고령자 주의**" + ("" if result.get("age") is not None else " (65세 이상이라면)")
+    out += [title, ""]
+    if elderly:
+        for f in elderly:
+            out.append(f"- {f['drugs'][0]} ({', '.join(x for x in f['ingredients'] if x)}): {one_line(f['reason']) or PLAIN['노인주의']}")
+    elif result.get("age") is not None and result["age"] < 65:
+        out.append("65세 미만이라 노인주의 항목은 확인하지 않았습니다.")
+    else:
+        out.append("해당하는 성분이 없습니다.")
+    out.append("")
+
+    if info:
+        out += ["**참고: 하루 최대 용량과 투여 기간 기준**", ""]
+        for f in info:
+            out.append(f"- {f['drugs'][0]} ({', '.join(x for x in f['ingredients'] if x)}): {f['type']} {f['reason']}")
+        out.append("")
 
     out += [f"> {DISCLAIMER}", f"> {AI_LINE}", f"> {EMERGENCY}", f"> 기준 데이터: {result.get('source')} (스냅샷 {result.get('snapshot_date')})"]
     if result.get("change_question"):

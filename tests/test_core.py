@@ -138,3 +138,12 @@ def test_hybrid_search_fixes_near_typos_but_not_supplements():
     assert S.resolve("비타민D 영양제").status == "not_found"
     assert S.resolve("프로틴 쉐이크").status == "not_found"
     assert S.resolve("루테인").status == "not_found"
+
+
+def test_report_puts_plain_summary_first():
+    text = render(S.check(["조코", "스포라녹스", "울트라셋", "타이레놀"]))
+    head = text[: text.index("### 약사에게 보여 줄 자세한 자료")]
+    assert "### 한눈에 보기" in head
+    assert "**조코 + 스포라녹스**: 함께 드시면 안 되는 조합" in head
+    assert head.count("**울트라셋 + 타이레놀**") == 1
+    assert text.index("### 한눈에 보기") < text.index("| 병용금기 | 조코 + 스포라녹스")
