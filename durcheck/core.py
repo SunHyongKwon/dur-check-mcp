@@ -207,6 +207,8 @@ class Snapshot:
             note = f"같은 이름으로 성분이 다른 제품({', '.join(others)} 등)도 있어 {name} 기준으로 확인했습니다. 다른 제품이면 포장에 적힌 제품명을 그대로 보내 주세요."
         if form_penalty(name):
             note = (note + " " if note else "") + f"같은 이름의 먹는 약을 찾지 못해 {name} 기준으로 확인했습니다. 먹는 약이면 포장에 적힌 제품명을 그대로 보내 주세요."
+        if strength_miss(name):
+            note = (note + " " if note else "") + f"입력한 함량({', '.join(strengths)})의 제품을 허가 목록에서 찾지 못해 {name} 기준으로 확인했습니다. 성분이 같아 대조 결과는 같지만, 함량은 포장에서 확인해 주세요."
         if status != "정상":
             note = (note + " " if note else "") + f"이 제품은 현재 식약처 허가 목록에서 '{status}' 상태입니다. 지금 드시는 약이 맞는지 포장을 확인해 주세요."
         return Drug(query="", status="resolved", product=name, item_seq=seq, match="product",

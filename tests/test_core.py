@@ -155,3 +155,10 @@ def test_report_lists_names_read_from_photo():
     text = render(result)
     assert "사진에서 읽은 약 이름: 타이레놀정500밀리그람, 게보린." in text
     assert "사진에서 읽은" not in render(S.check(["게보린"]))
+
+
+def test_strength_mismatch_is_noted():
+    d = S.resolve("아달라트오로스정60mg")
+    assert d.status == "resolved"
+    assert "입력한 함량(60)" in (d.note or "")
+    assert "입력한 함량" not in (S.resolve("아달라트오로스정30mg").note or "")
