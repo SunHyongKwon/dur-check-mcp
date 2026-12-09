@@ -350,6 +350,20 @@ class Snapshot:
             if d.status == "resolved":
                 d.query = q
                 return d
+        if _depth == 0 and len(tokens) >= 2:
+            core = [t for t in tokens if not re.fullmatch(r"[A-Za-z]", t)]
+            tries = []
+            if core != tokens:
+                tries.append(("", " ".join(core)))
+            if len(core) >= 2 and len(norm(" ".join(core[1:]))) >= 3:
+                tries.append((core[0], " ".join(core[1:])))
+            for dropped, rest in tries:
+                d = self.resolve(rest, _depth=1)
+                if d.status == "resolved":
+                    d.query = q
+                    if dropped:
+                        d.note = (d.note + " " if d.note else "") + f"'{q}'에서 '{rest}'만 약 이름으로 보고 확인했습니다. 다른 약이면 포장에 적힌 제품명을 보내 주세요."
+                    return d
         note = "영문 상품명은 찾지 못합니다. 포장에 적힌 한글 제품명이나 성분명으로 보내 주세요." if re.fullmatch(r"[A-Za-z0-9\s\-]+", q) else ""
         return Drug(query=q, status="not_found", suggestions=sugg, note=note)
 

@@ -162,3 +162,11 @@ def test_strength_mismatch_is_noted():
     assert d.status == "resolved"
     assert "입력한 함량(60)" in (d.note or "")
     assert "입력한 함량" not in (S.resolve("아달라트오로스정30mg").note or "")
+
+
+def test_leading_brand_word_and_stray_letter_are_dropped():
+    d = S.resolve("부채표 후시딘 연고")
+    assert d.status == "resolved" and d.product.startswith("후시딘연고")
+    assert "'후시딘 연고'만 약 이름으로 보고" in d.note
+    assert S.resolve("동성 정로환 F 에프정").product == "동성정로환에프정"
+    assert S.resolve("할시온정").status == "not_found"
