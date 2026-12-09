@@ -179,3 +179,10 @@ def test_same_ingredient_across_many_drugs_is_one_line_and_one_question():
     assert head.count("아세트아미노펜") == 2
     pair = render(S.check(["울트라셋", "타이레놀"]))
     assert "울트라셋과 타이레놀에 같은 성분(아세트아미노펜)이 있는데" in pair
+
+
+def test_tablet_is_preferred_over_iv_and_syrup():
+    for q in ["클래리시드", "클래리시드정", "클래리시드정250밀리그램"]:
+        d = S.resolve(q)
+        assert "정주" not in d.product and "시럽" not in d.product, (q, d.product)
+    assert S.resolve("클래리시드정250밀리그램").product.startswith("클래리시드필름코팅정250")

@@ -27,7 +27,7 @@ QTY = re.compile(r"^(\d+|한|두|세|네|반|하나|둘)?\s*(알|정|포|개|캡
 SEARCH_MIN_SIM = 0.8
 SEARCH_MARGIN = 0.08
 FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액", "과립", "산", "츄어블", "필름", "장용", "이알", "cr", "sr", "xr", "er", "주", "패취", "패치", "크림", "겔", "연고", "점안", "세립", "건조", "트로키", "좌제", "내복", "가루", "구강", "발포", "로션", "스프레이", "설하", "흡입", "점비", "외용", "당의", "정제", "필름코팅", "코팅")
-NON_ORAL = ("흡입기", "주사", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
+NON_ORAL = ("흡입기", "주사", "정주", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
 
 
 def norm(s: str) -> str:
@@ -200,7 +200,10 @@ class Snapshot:
         def has_oral(mem):
             return any(self._is_exact(m[0], key) and not form_penalty(m[0]) for m in mem)
         gk, members = sorted(exact_groups.items(), key=lambda g: (not has_oral(g[1]), -domestic(g[1]), -len(g[1]), min(m[:2] for m in g[1])))[0]
-        name, seq, ms, status = min(members, key=lambda m: (not self._is_exact(m[0], key), form_penalty(m[0]), strength_miss(m[0]), "수출" in m[0], len(m[0]), m[0], m[1]))
+        def not_solid(n):
+            rest = norm(re.sub(r"\(.*?\)", "", n))[len(key):]
+            return 0 if user_non_oral or re.search("정|캡슐", rest) or re.search("정|캡슐", key) else 1
+        name, seq, ms, status = min(members, key=lambda m: (not self._is_exact(m[0], key), form_penalty(m[0]), strength_miss(m[0]), not_solid(m[0]), "수출" in m[0], len(m[0]), m[0], m[1]))
         note = ""
         if len(exact_groups) > 1:
             others = sorted({m[0] for g, mem in exact_groups.items() if g != gk for m in mem}, key=lambda x: (len(x), x))[:2]
@@ -301,6 +304,12 @@ class Snapshot:
         key = strip_dose(re.sub(r"\(.*?\)", "", q)) or norm(q)
         strengths = tuple(m.group(1) for m in STRENGTH.finditer(re.sub(r"\(.*?\)", "", q)))
         d, weak = self._match_products(key, self.products, strengths)
+        if d and "먹는 약을 찾지 못해" in (d.note or ""):
+            stem = self._stem(key)
+            if stem != key and re.fullmatch("(" + "|".join(FORMS) + ")+", key[len(stem):]):
+                alt = self._match_products(stem, self.products, strengths)[0]
+                if alt and "먹는 약을 찾지 못해" not in (alt.note or ""):
+                    d = alt
         if d:
             d.query = q
             return d
