@@ -55,18 +55,25 @@ def render(result: dict) -> str:
         read = ", ".join(PII_LABEL if PII.search(d["query"] or "") else d["query"] for d in drugs)
         out += [f"사진에서 읽은 약 이름: {read}. 잘못 읽은 이름이 있으면 포장에 적힌 이름을 글로 보내 주세요.", ""]
     if serious or elderly:
-        dup_pairs = {tuple(f["drugs"]) for f in serious if f["type"] == "같은 성분 중복"}
+        dup_groups = same_ingredient_groups(serious)
+        covered = {d for g in dup_groups for d in g[1]}
+        shown_dup = False
         for f in serious:
-            if f["type"] == "효능군 중복" and tuple(f["drugs"]) in dup_pairs:
+            if f["type"] == "같은 성분 중복":
+                if not shown_dup:
+                    for ing, names in dup_groups:
+                        if len(names) == 2:
+                            out.append(f"- **{' + '.join(names)}**: {SIMPLE['같은 성분 중복'].format(i=ing)}")
+                        else:
+                            out.append(f"- **{', '.join(names)}**: {len(names)}개 약에 같은 성분({ing})이 들어 있어, 함께 드시면 그 성분을 여러 번 먹게 됩니다.")
+                    shown_dup = True
+                continue
+            if f["type"] == "효능군 중복" and set(f["drugs"]) <= covered:
                 continue
             names = " + ".join(f["drugs"])
-            if f["type"] == "같은 성분 중복":
-                ing = ", ".join(x for x in f["ingredients"] if x)
-                out.append(f"- **{names}**: {SIMPLE[f['type']].format(i=ing)}")
-            else:
-                why = one_line(f["reason"])
-                tail = f" (식약처 사유: {why})" if f["type"] == "병용금기" and why else ""
-                out.append(f"- **{names}**: {SIMPLE[f['type']]}{tail}")
+            why = one_line(f["reason"])
+            tail = f" (식약처 사유: {why})" if f["type"] == "병용금기" and why else ""
+            out.append(f"- **{names}**: {SIMPLE[f['type']]}{tail}")
         for f in elderly:
             out.append(f"- **{f['drugs'][0]}**: {SIMPLE['노인주의']}")
         out.append("")
@@ -77,6 +84,10 @@ def render(result: dict) -> str:
     out.append("")
 
     qs, asked = [], set()
+    for ing, names in same_ingredient_groups(serious):
+        if len(names) > 2:
+            asked.update((a, b) for a in names for b in names)
+            qs.append(f"{', '.join(names)}에 모두 {josa(ing, '가', '이')} 들어 있는데 모두 먹어도 되는지, 하루 총량은 얼마인지 여쭤보세요.")
     for f in serious:
         tmpl = QUESTIONS.get(f["type"])
         pair = tuple(f["drugs"])
@@ -145,6 +156,19 @@ def render(result: dict) -> str:
     if result.get("change_question"):
         out += ["", f"**{CHANGE_LINE}**"]
     return "\n".join(out)
+
+
+def same_ingredient_groups(findings: list[dict]) -> list[tuple[str, list[str]]]:
+    groups: dict[str, list[str]] = {}
+    for f in findings:
+        if f["type"] != "같은 성분 중복":
+            continue
+        ing = ", ".join(x for x in f["ingredients"] if x)
+        names = groups.setdefault(ing, [])
+        for d in f["drugs"]:
+            if d not in names:
+                names.append(d)
+    return list(groups.items())
 
 
 def josa(word: str, without: str, with_final: str) -> str:

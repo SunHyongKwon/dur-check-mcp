@@ -170,3 +170,12 @@ def test_leading_brand_word_and_stray_letter_are_dropped():
     assert "'후시딘 연고'만 약 이름으로 보고" in d.note
     assert S.resolve("동성 정로환 F 에프정").product == "동성정로환에프정"
     assert S.resolve("할시온정").status == "not_found"
+
+
+def test_same_ingredient_across_many_drugs_is_one_line_and_one_question():
+    text = render(S.check(["타이레놀8시간이알서방정", "타이레놀 500mg", "우먼스타이레놀정", "게보린"]))
+    head = text[: text.index("### 약사에게 보여 줄 자세한 자료")]
+    assert "4개 약에 같은 성분(아세트아미노펜)" in head
+    assert head.count("아세트아미노펜") == 2
+    pair = render(S.check(["울트라셋", "타이레놀"]))
+    assert "울트라셋과 타이레놀에 같은 성분(아세트아미노펜)이 있는데" in pair
