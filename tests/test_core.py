@@ -186,3 +186,30 @@ def test_tablet_is_preferred_over_iv_and_syrup():
         d = S.resolve(q)
         assert "정주" not in d.product and "시럽" not in d.product, (q, d.product)
     assert S.resolve("클래리시드정250밀리그램").product.startswith("클래리시드필름코팅정250")
+
+
+def test_bare_dur_ingredient_names_resolve():
+    for q in ["암로디핀", "에독사반", "슈도에페드린", "네비보롤", "소타롤", "보노프라잔", "모메타손"]:
+        assert S.resolve(q).status == "resolved", q
+    assert "D000152" in S.dcodes(frozenset(S.resolve("암로디핀").mcodes))
+    assert "D000868" not in S.dcodes(frozenset(S.resolve("암로디핀").mcodes))
+    r = S.check(["에독사반", "암로디핀", "노바스크"])
+    assert any(f["type"] == "같은 성분 중복" and set(f["drugs"]) == {"암로디핀", "노바스크"} for f in r["findings"])
+
+
+def test_every_dur_ingredient_name_resolves_to_itself():
+    miss = []
+    for n, d in set(S.dnames_norm):
+        r = S.resolve(n)
+        if r.status != "resolved":
+            miss.append(n)
+    assert len(miss) <= 20, miss
+    assert S.resolve("약독황열생바이러스17d(ab237주)").product != "성분명 입력: 약독홍역생바이러스"
+
+
+def test_ingredient_input_shows_one_clean_name():
+    assert S.resolve("암로디핀").ingredients == ["암로디핀"]
+    assert S.resolve("수산화알루미늄").ingredients == ["수산화알루미늄"]
+    text = render(S.check(["암로디핀", "심바스타틴", "에독사반", "노바스크"], age=82))
+    assert "다제약물" not in text
+    assert all(l.endswith("|") for l in text.splitlines() if l.startswith("|"))

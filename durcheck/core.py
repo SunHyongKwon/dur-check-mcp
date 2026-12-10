@@ -30,6 +30,10 @@ FORMS = ("정", "캡슐", "연질", "경질", "서방", "시럽", "현탁", "액
 NON_ORAL = ("흡입기", "주사", "정주", "주", "크림", "연고", "겔", "로션", "패치", "패취", "점안", "좌제", "스프레이", "흡입", "점비", "외용", "카타플라스마", "플라스타")
 
 
+def one_name(s: str) -> str:
+    return " ".join((s or "").split())
+
+
 def norm(s: str) -> str:
     return NOISE.sub("", s or "").lower()
 
@@ -215,7 +219,7 @@ class Snapshot:
         if status != "정상":
             note = (note + " " if note else "") + f"이 제품은 현재 식약처 허가 목록에서 '{status}' 상태입니다. 지금 드시는 약이 맞는지 포장을 확인해 주세요."
         return Drug(query="", status="resolved", product=name, item_seq=seq, match="product",
-                    ingredients=sorted({self.mname.get(c, c) for c in ms}), mcodes=ms, note=note), []
+                    ingredients=sorted({one_name(self.mname.get(c, c)) for c in ms}), mcodes=ms, note=note), []
 
     def _match_ingredient(self, key: str) -> tuple[Drug | None, list[str]]:
         if len(key) < 2:
@@ -224,6 +228,16 @@ class Snapshot:
         dh = [d for n, d in self.dnames_norm if n == key] or [d for n, d in self.dnames_norm if n.startswith(key)]
         if not cands and not dh:
             return None, []
+        own = {d for n, d in self.dnames_norm if n == key}
+        if own:
+            def same(c):
+                ds = set(self.dcodes(frozenset([c])))
+                n = norm(self.mname.get(c, ""))
+                return bool(ds & own) or (n.startswith(key) and (n == key or SALTS.fullmatch(n[len(key):])))
+            hit = set().union(*(self.dmap[d] for d in own)) | {c for c in cands if same(c)}
+            if not hit:
+                return None, []
+            cands, dh = sorted(hit), sorted(own)
         groups: dict[frozenset, set] = {}
         loose = []
         for c in cands:
@@ -247,12 +261,16 @@ class Snapshot:
             rests = {norm(self.mname.get(c, ""))[len(key):] for ms in merged.values() for c in ms if not c.startswith("@")}
             if rests and all(r == "" or SALTS.fullmatch(r) for r in rests):
                 merged = {frozenset().union(*merged.keys()): set().union(*merged.values())}
+        if own:
+            merged = {frozenset(own): set().union(*merged.values())}
         if len(merged) > 1:
             names = sorted({self.mname.get(c, c) for ms in merged.values() for c in ms if not c.startswith("@")}, key=len)[:3]
             return None, names
         ms = frozenset(next(iter(merged.values())))
-        real = sorted({self.mname[c] for c in ms if c in self.mname and not c.startswith("@")}) or \
+        real = sorted({one_name(self.mname[c]) for c in ms if c in self.mname and not c.startswith("@")}) or \
             sorted({self.mname.get(c, c) for c in ms if c.startswith("@")})
+        if own:
+            real = sorted({one_name(self.dname[d]) for d in own})
         base = min(real, key=lambda n: (len(n), n))
         return Drug(query="", status="resolved", product=f"성분명 입력: {base}", match="ingredient",
                     ingredients=real, mcodes=ms), []
@@ -314,6 +332,8 @@ class Snapshot:
             d.query = q
             return d
         d, ing_alts = self._match_ingredient(key)
+        if not d and any(n == norm(q) for n, _ in self.dnames_norm):
+            d = self._match_ingredient(norm(q))[0]
         if d:
             d.query = q
             return d
